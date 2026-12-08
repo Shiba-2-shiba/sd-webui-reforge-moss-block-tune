@@ -12,9 +12,11 @@ PRESET = 'MOSS Block Tune Preset'
 APPLICATION = 'MOSS Block Tune Application'
 REVISION = 'MOSS Block Tune Revision'
 STATUS = 'MOSS Block Tune Status'
+SLG = 'MOSS Block Tune SLG'
 _PREFIX = 'reforge.moss_block_tune.'
 _STATE = '_reforge_moss_block_tune'
-_FIELDS = (ENABLED, PRESET, APPLICATION, REVISION, STATUS)
+_FIELDS = (ENABLED, PRESET, APPLICATION, REVISION, STATUS, SLG)
+_MISSING = object()
 
 
 @dataclass
@@ -24,6 +26,8 @@ class Result:
     preset: str = ''
     expected: int = 0
     seen: set = field(default_factory=set)
+    original_recipes: object = _MISSING
+    recipe_override: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -77,9 +81,9 @@ def _scope(p, sd_model, host):
             raise ValueError(f'{name}: only text-to-image without references or ControlNet is supported')
     choice = host.chosen(p, family)
     _reject(not isinstance(choice, dict), 'could not verify effective reForge recipes')
-    _reject(choice.get('slg') is not None, 'SLG is enabled; turn SLG off')
-    other = sorted(set(k for k, v in choice.items() if v is not None) - {'edit', 'enhancer'})
+    other = sorted(set(k for k, v in choice.items() if v is not None) - {'edit', 'enhancer', 'slg'})
     _reject(other, 'unqualified recipe(s): ' + ', '.join(other))
+    return choice.get('slg') is not None
 
 
 def _shape(module, name, width):
@@ -150,10 +154,43 @@ def _prepare(base, patcher_type, model_type, preset):
     return clone, result
 
 
+def _restore_recipes(p, result):
+    if (result is None or result.recipe_override is None
+            or getattr(p, 'recipes', None) is not result.recipe_override):
+        return
+    if result.original_recipes is _MISSING:
+        del p.recipes
+    else:
+        p.recipes = result.original_recipes
+
+
+def cleanup_batch(p):
+    result = getattr(p, _STATE, None)
+    setattr(p, _STATE, None)
+    _restore_recipes(p, result)
+    return result
+
+
+def _disable_slg(p, host, family, result):
+    # The native pipeline resolves recipes immediately after the extension hook.
+    # Use its per-request override, never mutate the caller's or family's mapping.
+    result.original_recipes = getattr(p, 'recipes', _MISSING)
+    current = None if result.original_recipes is _MISSING else result.original_recipes
+    result.recipe_override = dict(current or {}, slg=None)
+    p.recipes = result.recipe_override
+    try:
+        resolved = host.chosen(p, family)
+        _reject(not isinstance(resolved, dict) or resolved.get('slg') is not None,
+                'reForge did not honor the request-local SLG override')
+    except Exception:
+        _restore_recipes(p, result)
+        raise
+
+
 def clear_batch(p):
+    cleanup_batch(p)
     for key in _FIELDS:
         p.extra_generation_params.pop(key, None)
-    setattr(p, _STATE, None)
 
 
 def _skip(p, reason):
@@ -172,9 +209,11 @@ def apply_request(p, enabled, preset, host, patcher_type, model_type):
     try:
         _reject(not isinstance(preset, str) or preset not in presets.NAMES, 'unknown preset')
         sd = getattr(p, 'sd_model', None)
-        _scope(p, sd, host)
+        slg_active = _scope(p, sd, host)
         objects = sd.forge_objects
         clone, result = _prepare(objects.unet, patcher_type, model_type, preset)
+        if slg_active:
+            _disable_slg(p, host, sd.family, result)
     except (ValueError, AttributeError, TypeError, KeyError, OSError) as exc:
         return _skip(p, str(exc))
     except Exception:
@@ -186,16 +225,15 @@ def apply_request(p, enabled, preset, host, patcher_type, model_type):
 
 
 def finish_batch(p):
-    result = getattr(p, _STATE, None)
-    setattr(p, _STATE, None)
+    result = cleanup_batch(p)
     if result is None:
         return
     if len(result.seen) != result.expected:
         _skip(p, f'not observed on all prepared projections ({len(result.seen)}/{result.expected})')
         return
     p.extra_generation_params.update({ENABLED: True, PRESET: result.preset, APPLICATION: 'static',
-                                      REVISION: presets.REVISION})
-    logger.info('MOSS Block Tune applied: %s (static, %s wrappers)', result.preset, result.expected)
+                                      REVISION: presets.REVISION, SLG: 'Off'})
+    logger.info('MOSS Block Tune applied: %s (static, SLG off, %s wrappers)', result.preset, result.expected)
 
 
 def restore_enabled(params):

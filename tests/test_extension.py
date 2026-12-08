@@ -110,16 +110,50 @@ class Runtime(unittest.TestCase):
     def apply(self, p, enabled=True, preset=presets.D):
         return runtime.apply_request(p, enabled, preset, Native, Patcher, Model)
 
-    def test_effective_slg_is_required_off_and_off_is_noop(self):
+    def test_default_slg_is_off_only_during_tuned_sampling(self):
         p = fixture()
-        unet = p.sd_model.forge_objects.unet
+        base = p.sd_model.forge_objects.unet
+        family = p.sd_model.family
         self.assertEqual(self.apply(p, False).state, 'off')
         self.assertEqual(self.apply(p, preset='off').state, 'off')
+        self.assertIsNotNone(Native.chosen(p, family)['slg'])
+        self.assertIs(p.sd_model.forge_objects.unet, base)
+        result = self.apply(p)
+        self.assertEqual(result.state, 'prepared')
+        self.assertIsNone(Native.chosen(p, family)['slg'])
+        result.seen.update(p.sd_model.forge_objects.unet.weight_wrapper_patches)
+        runtime.finish_batch(p)
+        self.assertEqual(p.extra_generation_params['MOSS Block Tune SLG'], 'Off')
+        self.assertFalse(hasattr(p, 'recipes'))
+        self.assertIsNotNone(Native.chosen(p, family)['slg'])
+
+    def test_preserves_explicit_recipes_and_cleans_up_aborted_batch(self):
+        old = {'slg': {'single_layers': '11'}, 'edit': None}
+        p = fixture(recipes=old)
+        base = p.sd_model.forge_objects.unet
+        self.assertEqual(self.apply(p, preset=presets.C).state, 'prepared')
+        self.assertEqual(p.recipes, {'slg': None, 'edit': None})
+        self.assertEqual(old['slg'], {'single_layers': '11'})
+        runtime.clear_batch(p)
+        self.assertIs(p.recipes, old)
+        p.sd_model.forge_objects.unet = base
+        self.assertEqual(self.apply(p, preset=presets.IMAGE3).state, 'prepared')
+        self.assertIsNone(Native.chosen(p, p.sd_model.family)['slg'])
+        runtime.finish_batch(p)  # no wrapper calls: not a successful result
+        self.assertIs(p.recipes, old)
+        self.assertNotIn(runtime.ENABLED, p.extra_generation_params)
+
+    def test_failed_preflight_or_ignored_override_never_changes_host(self):
+        p = fixture(enable_hr=True)
+        model = p.sd_model.forge_objects.unet
         self.assertEqual(self.apply(p).state, 'skipped')
-        self.assertIn('SLG', p.extra_generation_params[runtime.STATUS])
-        self.assertIs(p.sd_model.forge_objects.unet, unet)
-        p.recipes = {'slg': None}
-        self.assertEqual(self.apply(p).state, 'prepared')
+        self.assertFalse(hasattr(p, 'recipes'))
+        p.enable_hr = False
+        old = p.recipes = {'slg': {'single_layers': '11'}}
+        sticky_host = NS(applies=Native.applies, chosen=lambda *_: {'slg': {}})
+        self.assertEqual(runtime.apply_request(p, True, presets.D, sticky_host, Patcher, Model).state, 'skipped')
+        self.assertIs(p.recipes, old)
+        self.assertIs(p.sd_model.forge_objects.unet, model)
 
     def test_lora_clone_preserved_and_no_premature_metadata(self):
         p = fixture(recipes={'slg':None})

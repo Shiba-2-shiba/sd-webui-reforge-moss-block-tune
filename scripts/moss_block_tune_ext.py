@@ -39,7 +39,7 @@ class MossBlockTuneScript(scripts.Script):
             preset = gr.Dropdown(label='プリセット', value=presets.D,
                                  choices=[(label, key) for key, label in presets.LABELS.items()],
                                  elem_id='moss_block_tune_preset')
-            gr.Markdown(value='**SLGを無効にしてください。** ネイティブMOSSの参照画像なしT2I専用。'
+            gr.Markdown(value='**Block Tuneを適用する生成では、SLGを自動でオフにします。** ネイティブMOSSの参照画像なしT2I専用。'
                         'D：後半の残差強度を調整。C：全ブロックのVを0.90に変更。'
                         'Image 3：画像③の個別設定と補完値。Hires fix非対応。')
         self.infotext_fields = [(enabled, runtime.restore_enabled), (preset, runtime.restore_preset)]
@@ -62,3 +62,6 @@ class MossBlockTuneScript(scripts.Script):
 
     def postprocess_batch(self, p, enabled=False, preset=presets.D, **kwargs):
         runtime.finish_batch(p)
+
+    def postprocess(self, p, processed, *args):
+        runtime.cleanup_batch(p)

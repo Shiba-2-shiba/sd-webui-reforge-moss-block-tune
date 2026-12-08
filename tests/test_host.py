@@ -65,17 +65,20 @@ class ScriptEntry(unittest.TestCase):
         controls = obj.ui(False)
         self.assertEqual([x.value for x in controls], [False, presets.D])
         self.assertEqual([k for _, k in controls[1].choices[:3]], [presets.D,presets.C,presets.IMAGE3])
-        p = fixture(recipes={'slg':None})
+        p = fixture()
         base = p.sd_model.forge_objects.unet
         with patch.object(mod, '_load_host', return_value=(Native, Patcher, Model)):
             obj.process_batch(p,True,presets.D)
             obj.process_before_every_sampling(p,True,presets.D)
+            self.assertEqual(p.recipes, {'slg': None})
             for [wrapper] in p.sd_model.forge_objects.unet.weight_wrapper_patches.values():
                 wrapper(torch.ones(wrapper.shape))
             self.assertNotIn(runtime.PRESET, p.extra_generation_params)
             obj.postprocess_batch(p,True,presets.D,images=None)
             self.assertEqual(p.extra_generation_params[runtime.PRESET], presets.D)
             self.assertEqual(p.extra_generation_params[runtime.APPLICATION], 'static')
+            self.assertEqual(p.extra_generation_params[runtime.SLG], 'Off')
+            self.assertFalse(hasattr(p, 'recipes'))
             self.assertEqual(obj.infotext_fields[0][1](p.extra_generation_params), True)
             self.assertEqual(obj.infotext_fields[1][1](p.extra_generation_params), presets.D)
             p.sd_model.forge_objects.unet = base

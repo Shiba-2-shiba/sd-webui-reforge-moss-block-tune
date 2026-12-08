@@ -56,17 +56,19 @@ def smoke(fused):
 
     before = run(base)
     assert before[0, 0].item() == 3.0
-    assert runtime.apply_request(p, True, presets.D, native_pipeline, ModelPatcher, MOSSImage).state == 'skipped'
-    p.recipes = {'slg': None}
+    assert native_pipeline.chosen(p, family)['slg']['single_layers'] == '22'
     for preset in (presets.D, presets.C, presets.IMAGE3):
         p.sd_model.forge_objects.unet = base
         proof = runtime.apply_request(p, True, preset, native_pipeline, ModelPatcher, MOSSImage)
         assert proof.state == 'prepared', proof.reason
+        assert native_pipeline.chosen(p, family)['slg'] is None
         changed = p.sd_model.forge_objects.unet
         assert not base.clone_has_same_weights(changed)
         actual = run(changed, presets.plan(preset, fused))
         runtime.finish_batch(p)
         assert p.extra_generation_params[runtime.PRESET] == preset
+        assert p.extra_generation_params[runtime.SLG] == 'Off'
+        assert native_pipeline.chosen(p, family)['slg']['single_layers'] == '22'
         if preset == presets.D:
             q = actual[..., :16]
             torch.testing.assert_close(q, before[..., :16] * 1.7)
