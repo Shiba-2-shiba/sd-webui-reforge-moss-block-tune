@@ -8,6 +8,8 @@
 2. txt2mediaでネイティブ MOSS-Image を選び、参照画像なし・Hiresなしで使用します。SLGの手動操作は不要です。
 3. 「MOSS Image Block Tune」を開き、「Block Tuneを有効化」にチェックします。機能は初期状態ではOFF、選択中のプリセットはDです。
 
+**推奨の生成設定：** サンプラーは `ER SDE`、スケジューラーは `Simple` を選択してください。
+
 | よく使うプリセット | 調整 |
 |---|---|
 | D | Image 2のQ/K/Vは維持し、34–41番のOとFFN-down強度をImage 3との中間にする |
